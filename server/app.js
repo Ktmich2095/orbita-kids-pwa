@@ -2,10 +2,10 @@
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import express from 'express'
-import * as webPush from 'web-push'
 import pkg from '../package.json' with { type: 'json' }
 import { json } from './db.js'
 import { processChange } from './changes.js'
+import { createPush, parseSubscription } from './push.js'
 import { publicUser, snapshot, spaceSummary, todayLabel } from './data.js'
 import { DEMO_OTP } from './seed.js'
 import {
@@ -52,10 +52,13 @@ function device(userAgent = '') {
   return { os, browser, mobile: /android|iphone|ipad|mobile/.test(ua) }
 }
 
-export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !== '0' } = {}) {
+export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !== '0', pushSend } = {}) {
   const app = express()
   app.disable('x-powered-by')
-  app.set('trust proxy', 'loopback')
+  // Detrás del proxy del hosting (Render, Railway, Fly…) hay que confiar en X-Forwarded-*: así req.secure es true
+  // con HTTPS (cookie «Secure») y el límite de intentos cuenta la IP real. TRUST_PROXY=1 lo activa.
+  const trust = process.env.TRUST_PROXY
+  app.set('trust proxy', trust === undefined ? 'loopback' : /^\d+$/.test(trust) ? Number(trust) : trust)
   app.use(securityHeaders)
 
   const ghostFails = new Map() // intentos sobre cuentas que no existen (para no revelar cuáles existen)
@@ -293,9 +296,12 @@ export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !==
         Date.now(),
       )
       const add = db.prepare('INSERT INTO notices (id, user_id, space, icon, title, meta, to_path, unread, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)')
+      const notices = []
       for (const d of db.prepare("SELECT id FROM users WHERE school_id = ? AND spaces LIKE '%institucion%'").all(school.id)) {
         add.run(newId('ntc'), d.id, 'institucion', '112', `${name} pidió acceso como docente`, `Docentes · ${todayLabel()}`, '/institucion/docentes?filtro=solicitudes', Date.now())
+        notices.push({ userId: d.id, title: `${name} pidió acceso como docente`, body: `Docentes · ${todayLabel()}`, url: '/institucion/docentes?filtro=solicitudes', tag: 'aviso' })
       }
+      push.notifyUsers(notices)
     }
     res.json({ ok: true })
   })
@@ -308,38 +314,45 @@ export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !==
     res.json({ ok: true })
   })
 
-  const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT } = process.env
-  const pushKeys = VAPID_PUBLIC_KEY && VAPID_PRIVATE_KEY
-    ? { publicKey: VAPID_PUBLIC_KEY, privateKey: VAPID_PRIVATE_KEY }
-    : demo ? webPush.generateVAPIDKeys() : null
-  const pushLimiter = rateLimit({ windowMs: MINUTE, max: 5 })
+  // ——— Notificaciones push ———
+  const push = createPush(db, { demo, send: pushSend })
+  const pushLimiter = rateLimit({ windowMs: MINUTE, max: 10 })
+  const notConfigured = { error: 'push_off', message: 'Las notificaciones aún no están configuradas.' }
+  const badSubscription = { error: 'bad_subscription', message: 'La suscripción pertenece a un servicio push no compatible o es inválida.' }
 
   api.get('/push/key', requireUser, (_req, res) => {
-    if (!pushKeys) return res.status(503).json({ message: 'Las notificaciones aún no están configuradas.' })
-    res.json({ publicKey: pushKeys.publicKey })
+    if (!push.enabled) return res.status(503).json(notConfigured)
+    res.json({ publicKey: push.publicKey })
   })
 
-  api.post('/push/test', requireUser, pushLimiter, async (req, res) => {
-    if (!pushKeys) return res.status(503).json({ message: 'Las notificaciones aún no están configuradas.' })
-    const { endpoint, keys } = req.body || {}
-    const url = typeof endpoint === 'string' && endpoint.length <= 2048 ? URL.parse(endpoint) : null
-    const allowed = ['fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com']
-    if (!url || url.protocol !== 'https:' || url.port || url.username || url.password ||
-        !allowed.includes(url.hostname) || !/^[A-Za-z0-9_-]{87}$/.test(keys?.p256dh ?? '') ||
-        !/^[A-Za-z0-9_-]{22}$/.test(keys?.auth ?? '')) {
-      return res.status(400).json({ message: 'La suscripción pertenece a un servicio push no compatible o es inválida.' })
-    }
+  // Estado de este dispositivo: ¿el servidor conoce su suscripción?
+  api.post('/push/status', requireUser, (req, res) => {
+    const subscription = parseSubscription(req.body)
+    res.json({ enabled: push.enabled, devices: push.countFor(req.user.id), registered: !!subscription && push.hasEndpoint(req.user.id, subscription.endpoint) })
+  })
 
-    try {
-      await webPush.sendNotification({ endpoint: url.href, keys }, JSON.stringify({ type: 'test' }), {
-        TTL: 60,
-        timeout: 8000,
-        vapidDetails: { subject: VAPID_SUBJECT || 'mailto:demo@example.com', ...pushKeys },
-      })
-      res.status(202).json({ accepted: true })
-    } catch {
-      res.status(502).json({ message: 'El servicio push no aceptó el envío. Vuelve a intentarlo.' })
-    }
+  api.post('/push/subscribe', requireUser, pushLimiter, (req, res) => {
+    if (!push.enabled) return res.status(503).json(notConfigured)
+    const subscription = parseSubscription(req.body)
+    if (!subscription) return res.status(400).json(badSubscription)
+    push.subscribe(req.user.id, subscription, req.get('user-agent'))
+    res.status(201).json({ subscribed: true, devices: push.countFor(req.user.id) })
+  })
+
+  api.post('/push/unsubscribe', requireUser, (req, res) => {
+    push.unsubscribe(req.user.id, req.body?.endpoint)
+    res.json({ subscribed: false, devices: push.countFor(req.user.id) })
+  })
+
+  // Envía una notificación de prueba a este dispositivo (también lo deja suscrito).
+  api.post('/push/test', requireUser, pushLimiter, async (req, res) => {
+    if (!push.enabled) return res.status(503).json(notConfigured)
+    const subscription = parseSubscription(req.body)
+    if (!subscription) return res.status(400).json(badSubscription)
+    push.subscribe(req.user.id, subscription, req.get('user-agent'))
+    const ok = await push.sendTo(subscription, { title: 'Órbita Kids', body: 'Las notificaciones de este dispositivo funcionan.', url: '/app', tag: 'orbita-test' })
+    if (!ok) return res.status(502).json({ message: 'El servicio push no aceptó el envío. Vuelve a intentarlo.' })
+    res.status(202).json({ accepted: true })
   })
 
   api.get('/auth/me', requireUser, (req, res) => {
@@ -439,7 +452,7 @@ export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !==
     const changes = Array.isArray(req.body?.changes) ? req.body.changes : null
     if (!changes) return res.status(400).json({ error: 'bad_request', message: 'Falta la lista de cambios.' })
     if (changes.length > 100) return res.status(413).json({ error: 'too_many', message: 'Envía como máximo 100 cambios a la vez.' })
-    const results = changes.map((c) => processChange(db, req.user, c))
+    const results = changes.map((c) => processChange(db, req.user, c, { onNotices: push.notifyUsers }))
     res.json({ results, data: snapshot(db, q.userById.get(req.user.id)) })
   })
 

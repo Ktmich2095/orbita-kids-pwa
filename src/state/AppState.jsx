@@ -4,6 +4,7 @@ import * as vault from './vault'
 import { applyAll, applyLocal } from './optimistic'
 import { PREF_KEYS, readPreferences, writePreferences } from './preferences'
 import { whenLabel } from './format'
+import { onBackgroundSync, requestBackgroundSync, supportsBackgroundSync } from './backgroundSync'
 
 const AppStateContext = createContext(null)
 
@@ -129,6 +130,8 @@ export function AppStateProvider({ children }) {
       queueRef.current = next
       setQueueState(next)
       persist('queue', next)
+      // Sin red y con cambios pendientes: se pide Background Sync para que se envíen aunque se cierre la app.
+      if (next.length && (!navigator.onLine || !onlineRef.current)) requestBackgroundSync()
     },
     [persist],
   )
@@ -317,6 +320,15 @@ export function AppStateProvider({ children }) {
     return () => clearTimeout(t)
   }, [hydrated, account, online, syncNow, toast])
 
+  // El service worker avisa cuando el navegador dispara Background Sync con la app abierta: sincronizar aquí.
+  useEffect(
+    () =>
+      onBackgroundSync(() => {
+        if (onlineRef.current) syncNow()
+      }),
+    [syncNow],
+  )
+
   // Cada cambio nuevo se envía en cuanto hay red (agrupando los que se hacen casi al mismo tiempo).
   useEffect(() => {
     if (!hydrated || !online || queue.length === 0) return
@@ -492,6 +504,7 @@ export function AppStateProvider({ children }) {
       syncNow,
       syncError,
       lastSyncAt,
+      backgroundSync: supportsBackgroundSync(),
       lastSync: whenLabel(lastSyncAt),
       toasts,
       toast,

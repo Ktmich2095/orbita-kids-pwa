@@ -69,7 +69,11 @@ function seatsAssigned(ctx, exceptId = '') {
 function notifyDirectors(ctx, notice) {
   const directors = ctx.db.prepare("SELECT id FROM users WHERE school_id = ? AND spaces LIKE '%institucion%'").all(ctx.schoolId)
   const add = ctx.db.prepare('INSERT INTO notices (id, user_id, space, icon, title, meta, to_path, unread, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)')
-  for (const d of directors) add.run(newId('ntc'), d.id, 'institucion', notice.icon, notice.title, notice.meta, notice.to, ctx.now)
+  for (const d of directors) {
+    add.run(newId('ntc'), d.id, 'institucion', notice.icon, notice.title, notice.meta, notice.to, ctx.now)
+    // Se avisa por push solo cuando el cambio ya se guardó (ver processChange).
+    ctx.notices.push({ userId: d.id, title: notice.title, body: notice.meta, url: notice.to, tag: 'aviso' })
+  }
 }
 
 function activityFields(ctx, p, { draft }) {
@@ -285,7 +289,7 @@ export const HANDLERS = {
   },
 }
 
-export function processChange(db, userRow, change) {
+export function processChange(db, userRow, change, { onNotices } = {}) {
   const id = String(change?.id || '')
   if (!/^chg-[a-z0-9]{4,24}$/.test(id)) return { id, status: 'rejected', error: 'Identificador de cambio inválido.' }
 
@@ -297,7 +301,7 @@ export function processChange(db, userRow, change) {
 
   const spaces = json(userRow.spaces, [])
   const handler = HANDLERS[change.type]
-  const ctx = { db, user: userRow, staffId: staffIdOf(db, userRow.id), schoolId: userRow.school_id, now: Date.now() }
+  const ctx = { db, user: userRow, staffId: staffIdOf(db, userRow.id), schoolId: userRow.school_id, now: Date.now(), notices: [] }
   const payload = change.payload && typeof change.payload === 'object' ? change.payload : {}
   const log = (status, error) =>
     db
@@ -315,6 +319,7 @@ export function processChange(db, userRow, change) {
       log('applied', null)
       return r
     })
+    if (ctx.notices.length) onNotices?.(ctx.notices)
     return { id, status: 'applied', result: result || undefined }
   } catch (error) {
     if (!(error instanceof Rejected)) throw error

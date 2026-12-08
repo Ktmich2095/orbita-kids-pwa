@@ -7,7 +7,7 @@ import './shared.css'
 
 // 30 · Sincronización
 export default function Sync() {
-  const { online, networkOnline, simulateOffline, setSimulateOffline, queue, history, syncing, syncNow, syncError, lastSync, toast, persistent } = useApp()
+  const { online, networkOnline, simulateOffline, setSimulateOffline, queue, history, syncing, syncNow, syncError, lastSync, toast, persistent, backgroundSync } = useApp()
 
   const sync = async () => {
     const ok = await syncNow()
@@ -78,6 +78,11 @@ export default function Sync() {
                 ))}
               </ul>
             )}
+            <p className="card__note" style={{ marginTop: 10 }}>
+              {backgroundSync
+                ? 'Sincronización en segundo plano activa: si cierras la app con cambios pendientes, se enviarán solos cuando vuelva la conexión.'
+                : 'Este navegador no ofrece sincronización en segundo plano: los cambios se envían mientras la app esté abierta.'}
+            </p>
             {!persistent && (
               <p className="card__note" style={{ marginTop: 10 }}>
                 Este navegador no permite guardar datos cifrados (abre la app en https o localhost): la cola se pierde al recargar.

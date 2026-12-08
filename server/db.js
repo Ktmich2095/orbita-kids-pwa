@@ -187,6 +187,23 @@ CREATE TABLE IF NOT EXISTS requests (
   created_at INTEGER NOT NULL
 );
 
+-- Ajustes del servidor que deben sobrevivir a los reinicios (por ejemplo, las llaves VAPID del push).
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
+
+-- Dispositivos que aceptaron notificaciones push (Push API). El endpoint identifica al navegador.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+  endpoint   TEXT PRIMARY KEY,
+  user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  p256dh     TEXT NOT NULL,
+  auth       TEXT NOT NULL,
+  user_agent TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_push_user ON push_subscriptions(user_id);
+
 CREATE INDEX IF NOT EXISTS idx_students_group ON students(group_id);
 CREATE INDEX IF NOT EXISTS idx_activities_teacher ON activities(teacher_id);
 CREATE INDEX IF NOT EXISTS idx_notices_user ON notices(user_id, space);

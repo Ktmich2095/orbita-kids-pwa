@@ -98,6 +98,8 @@ export function sameOrigin(req, res, next) {
   if (hasBody && !req.is('application/json')) {
     return res.status(415).json({ error: 'json_required', message: 'Envía los datos como JSON.' })
   }
+  // Con HTTPS (en producción) el navegador recuerda que este sitio solo se abre por HTTPS.
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
   next()
 }
 
@@ -122,5 +124,7 @@ export function securityHeaders(req, res, next) {
       "form-action 'self'",
     ].join('; '),
   })
+  // Con HTTPS (en producción) el navegador recuerda que este sitio solo se abre por HTTPS.
+  if (req.secure) res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains')
   next()
 }

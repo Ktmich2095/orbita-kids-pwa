@@ -42,7 +42,7 @@ export default defineConfig({
         display_override: ['window-controls-overlay', 'standalone'],
         orientation: 'any',
         background_color: '#0b0d24',
-        theme_color: '#191b58',
+        theme_color: '#0b0d24',
         categories: ['education', 'productivity'],
         icons: [
           { src: '/pwa-192.png', sizes: '192x192', type: 'image/png' },
@@ -56,12 +56,14 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
-        globIgnores: ['**/pwa-*.png', '**/*.woff2'],
+        // Los íconos de instalación se piden aparte (StaleWhileRevalidate); las fuentes sí se precargan para abrir sin red.
+        globIgnores: ['**/pwa-*.png'],
         navigateFallback: '/index.html',
         // La API nunca se responde desde la caché del service worker: sus datos viven cifrados en IndexedDB.
         navigateFallbackDenylist: [/^\/api\//],
         cleanupOutdatedCaches: true,
-        importScripts: ['/push-worker.js'],
+        // sw-extras.js (carpeta public/): notificaciones push y Background Sync.
+        importScripts: ['/sw-extras.js'],
         runtimeCaching: [
           {
             urlPattern: ({ sameOrigin, url }) => sameOrigin && url.pathname === '/version.json',

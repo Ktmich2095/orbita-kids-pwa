@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api } from '../../state/api'
+import { currentSubscription, disablePush, enablePush, sendTestPush } from '../../state/push'
 import Icon from '../../components/Icon'
 import Dialog from '../../components/Dialog'
 import { AppHeader } from '../../layouts/AppShell'
@@ -43,38 +43,43 @@ export default function Profile() {
   }
 
   const [pushStatus, setPushStatus] = useState('')
-  const [sendingPush, setSendingPush] = useState(false)
+  const [pushBusy, setPushBusy] = useState(false)
+  const [pushOn, setPushOn] = useState(false)
+
+  useEffect(() => {
+    currentSubscription().then((sub) => setPushOn(!!sub && Notification.permission === 'granted'))
+  }, [])
+
+  // Activa o desactiva los avisos push de este dispositivo.
+  const togglePush = async () => {
+    setPushBusy(true)
+    try {
+      if (pushOn) {
+        await disablePush()
+        setPushOn(false)
+        setPushStatus('Avisos push desactivados en este dispositivo.')
+      } else {
+        await enablePush()
+        setPushOn(true)
+        setPushStatus('Listo: recibirás un aviso en este dispositivo cuando llegue uno nuevo.')
+      }
+    } catch (error) {
+      setPushStatus(error.message)
+    } finally {
+      setPushBusy(false)
+    }
+  }
 
   const testPush = async () => {
-    if (!('Notification' in window) || !('PushManager' in window) ||
-        !navigator.serviceWorker?.controller) {
-      setPushStatus('Abre la PWA compilada y recarga para activar el service worker.')
-      return
-    }
-    setSendingPush(true)
+    setPushBusy(true)
     try {
-      if (await Notification.requestPermission() !== 'granted') {
-        setPushStatus('Activa las notificaciones en los permisos de este sitio.')
-        return
-      }
-      const { publicKey } = await api('/push/key')
-      const applicationServerKey = Uint8Array.from(
-        atob(publicKey.replace(/-/g, '+').replace(/_/g, '/')),
-        (character) => character.charCodeAt(0),
-      )
-      const registration = await navigator.serviceWorker.ready
-      let subscription = await registration.pushManager.getSubscription()
-      if (subscription && String(new Uint8Array(subscription.options.applicationServerKey)) !== String(applicationServerKey)) {
-        await subscription.unsubscribe()
-        subscription = null
-      }
-      subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey })
-      await api('/push/test', { method: 'POST', body: subscription.toJSON() })
+      await sendTestPush()
+      setPushOn(true)
       setPushStatus('El servicio push aceptó el envío. Revisa las notificaciones del dispositivo.')
     } catch (error) {
       setPushStatus(error.message)
     } finally {
-      setSendingPush(false)
+      setPushBusy(false)
     }
   }
 
@@ -187,11 +192,16 @@ export default function Profile() {
                 <li>
                   <span>
                     <strong>Notificaciones push</strong>
-                    <small role="status">{pushStatus || 'Envía una notificación a este dispositivo.'}</small>
+                    <small role="status">{pushStatus || (pushOn ? 'Activadas en este dispositivo.' : 'Recibe avisos de tu escuela aunque la app esté cerrada.')}</small>
                   </span>
-                  <button type="button" className="btn btn--outline btn--sm" disabled={sendingPush} onClick={testPush}>
-                    {sendingPush ? 'Enviando…' : 'Probar notificación'}
-                  </button>
+                  <span style={{ display: 'flex', gap: 8 }}>
+                    <button type="button" className="btn btn--secondary btn--sm" disabled={pushBusy} onClick={togglePush}>
+                      {pushOn ? 'Desactivar' : 'Activar'}
+                    </button>
+                    <button type="button" className="btn btn--outline btn--sm" disabled={pushBusy} onClick={testPush}>
+                      {pushBusy ? 'Enviando…' : 'Probar notificación'}
+                    </button>
+                  </span>
                 </li>
                 <li>
                   <span style={{ flex: 1 }}>
