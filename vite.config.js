@@ -11,6 +11,19 @@ const versionFile = () => ({
   },
 })
 
+// Precarga las fuentes que usa la primera pantalla (latín): el navegador las pide junto con el CSS,
+// en vez de descubrirlas después de aplicar los estilos.
+const preloadFonts = () => ({
+  name: 'orbita-preload-fonts',
+  transformIndexHtml: {
+    order: 'post',
+    handler(html, { bundle }) {
+      const names = Object.keys(bundle || {}).filter((f) => /red-hat-(display|text)-latin-wght-normal.*\.woff2$/.test(f))
+      return names.map((f) => ({ tag: 'link', attrs: { rel: 'preload', as: 'font', type: 'font/woff2', crossorigin: '', href: `/${f}` }, injectTo: 'head' }))
+    },
+  },
+})
+
 // En desarrollo, Vite (puerto 5173) reenvía /api al backend (puerto 3001): para el navegador es el mismo origen.
 const api = { '/api': { target: 'http://localhost:3001', changeOrigin: false } }
 
@@ -24,6 +37,7 @@ export default defineConfig({
   plugins: [
     react(),
     versionFile(),
+    preloadFonts(),
     VitePWA({
       // «prompt»: la app avisa cuando hay una versión nueva (pantalla 14) y el usuario decide cuándo actualizar.
       registerType: 'prompt',
@@ -49,6 +63,12 @@ export default defineConfig({
           { src: '/pwa-512.png', sizes: '512x512', type: 'image/png' },
           { src: '/pwa-maskable-512.png', sizes: '512x512', type: 'image/png', purpose: 'maskable' },
         ],
+        // Capturas para la ventana de instalación (Chrome y Edge las muestran en «Instalar»).
+        screenshots: [
+          { src: '/screenshots/panel-docente.png', sizes: '1280x720', type: 'image/png', form_factor: 'wide', label: 'Panel del docente: grupos, resultados y estudiantes que necesitan apoyo' },
+          { src: '/screenshots/portada-escritorio.png', sizes: '1280x720', type: 'image/png', form_factor: 'wide', label: 'Portada de Órbita Kids' },
+          { src: '/screenshots/acceso-movil.png', sizes: '540x960', type: 'image/png', form_factor: 'narrow', label: 'Acceso desde el teléfono' },
+        ],
         shortcuts: [
           { name: 'Crear actividad', url: '/docente/actividades/nueva', icons: [{ src: '/pwa-192.png', sizes: '192x192' }] },
           { name: 'Mis grupos', url: '/docente/grupos', icons: [{ src: '/pwa-192.png', sizes: '192x192' }] },
@@ -57,7 +77,7 @@ export default defineConfig({
       workbox: {
         globPatterns: ['**/*.{js,css,html,svg,png,woff2}'],
         // Los íconos de instalación se piden aparte (StaleWhileRevalidate); las fuentes sí se precargan para abrir sin red.
-        globIgnores: ['**/pwa-*.png'],
+        globIgnores: ['**/pwa-*.png', '**/screenshots/**'],
         navigateFallback: '/index.html',
         // La API nunca se responde desde la caché del service worker: sus datos viven cifrados en IndexedDB.
         navigateFallbackDenylist: [/^\/api\//],

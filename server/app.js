@@ -1,6 +1,7 @@
 // API de Órbita Kids (Express). La PWA solo habla con el servidor por /api; el service worker nunca guarda estas respuestas.
 import { existsSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import compression from 'compression'
 import express from 'express'
 import pkg from '../package.json' with { type: 'json' }
 import { json } from './db.js'
@@ -60,6 +61,7 @@ export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !==
   const trust = process.env.TRUST_PROXY
   app.set('trust proxy', trust === undefined ? 'loopback' : /^\d+$/.test(trust) ? Number(trust) : trust)
   app.use(securityHeaders)
+  app.use(compression()) // gzip: el JS de la app baja de ~380 KB a ~120 KB
 
   const ghostFails = new Map() // intentos sobre cuentas que no existen (para no revelar cuáles existen)
   const pendingIdentities = new Map() // identidades del proveedor sin rol, por si piden acceso
@@ -475,7 +477,7 @@ export function createApp(db, { distDir = null, demo = process.env.DEMO_MODE !==
 
 // En producción el mismo servidor entrega la PWA compilada (dist/).
 function serveApp(app, dir) {
-  const noCache = new Set(['/sw.js', '/registerSW.js', '/manifest.webmanifest', '/version.json', '/index.html'])
+  const noCache = new Set(['/sw.js', '/sw-extras.js', '/registerSW.js', '/manifest.webmanifest', '/version.json', '/index.html'])
   app.use(
     express.static(dir, {
       index: false,

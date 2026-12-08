@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /docente/
+Disallow: /institucion/
+Disallow: /cuenta/

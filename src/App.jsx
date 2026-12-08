@@ -6,11 +6,13 @@ import { applyPreferences, readPreferences } from './state/preferences'
 import SiteLayout from './layouts/SiteLayout'
 import AppShell from './layouts/AppShell'
 import Toasts from './components/Toasts'
-import UpdatePrompt from './components/UpdatePrompt'
 import Splash from './components/Splash'
+import Home from './pages/site/Home'
 
 // Cada pantalla se descarga cuando se usa; el service worker las guarda todas para el modo sin conexión.
-const Home = lazy(() => import('./pages/site/Home'))
+// La portada va en el paquete principal: así la primera pantalla no espera otra descarga en cadena.
+// El aviso de versión nueva (con el registro del service worker) se carga cuando el navegador queda libre.
+const UpdatePrompt = lazy(() => import('./components/UpdatePrompt'))
 const Plans = lazy(() => import('./pages/site/Plans'))
 const Contact = lazy(() => import('./pages/site/Contact'))
 const Explore = lazy(() => import('./pages/site/Explore'))
@@ -135,6 +137,18 @@ function sharedRoutes() {
   )
 }
 
+// Monta a sus hijos cuando el navegador queda libre (después de pintar la primera pantalla).
+function IdleMount({ children }) {
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    const ric = window.requestIdleCallback || ((cb) => setTimeout(cb, 1))
+    const cancel = window.cancelIdleCallback || clearTimeout
+    const id = ric(() => setReady(true), { timeout: 2000 })
+    return () => cancel(id)
+  }, [])
+  return ready ? <Suspense fallback={null}>{children}</Suspense> : null
+}
+
 export default function App() {
   return (
     <AppStateProvider>
@@ -207,7 +221,9 @@ export default function App() {
 
         </Routes>
         </Suspense>
-        <UpdatePrompt />
+        <IdleMount>
+          <UpdatePrompt />
+        </IdleMount>
         <Toasts />
       </BrowserRouter>
     </AppStateProvider>
