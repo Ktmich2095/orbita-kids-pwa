@@ -1,4 +1,4 @@
-# Órbita Kids · PWA web + backend
+# Órbita Kids · PWA web + backend (v1.5.0)
 
 Versión web (React + Vite) del prototipo de Figma **Orbita Kids V1 → 06 · Web · Prototipo**: sitio público, acceso, app de escritorio instalable, espacio docente, espacio de institución, trabajo sin conexión y cuenta. 35 pantallas y 53 estados, más un **backend en Node (Express + SQLite)** que guarda los datos, valida el acceso y recibe la cola de cambios hechos sin conexión.
 
@@ -14,6 +14,8 @@ npm start          # igual que preview, sin volver a compilar (después de npm r
 npm test           # pruebas de la API (base de datos en memoria)
 npm run db:reset   # borra la base de demostración; se vuelve a crear al arrancar
 npm run lint
+npm run lighthouse # auditoría Lighthouse móvil + escritorio (guarda los informes en docs/lighthouse)
+npm run vapid      # genera llaves VAPID para las notificaciones push en producción
 ```
 
 Para probar la instalación y el modo sin conexión usa `npm run preview` y ábrela en Chrome o Edge.
@@ -61,6 +63,7 @@ Atajos: `/demo/docente` y `/demo/institucion` abren una sesión de demostración
 | `GET /api/data` | Todo lo que la cuenta puede ver (docente y/o institución) |
 | `POST /api/sync` | Recibe la cola `{ changes: [{ id, type, payload }] }` y devuelve resultados + datos frescos |
 | `POST /api/contact` · `GET /api/schools` | Formulario del sitio y directorio de escuelas |
+| `GET /api/push/key` · `POST /api/push/subscribe` · `/unsubscribe` · `/status` · `/test` | Notificaciones push: llave pública VAPID, alta y baja de este dispositivo, estado y envío de prueba |
 
 ## Pantallas y rutas
 
@@ -81,10 +84,59 @@ Atajos: `/demo/docente` y `/demo/institucion` abren una sesión de demostración
 ## Qué hace como PWA
 
 - **Instalable** (`vite-plugin-pwa`): manifiesto con íconos, atajos y `window-controls-overlay`. El botón «Instalar» usa el diálogo real del navegador (`beforeinstallprompt`); si no está disponible, lleva a los pasos por navegador.
-- **Sin conexión**: el service worker precarga la app, cada pantalla (se descargan por partes) y las fuentes. Los datos de la cuenta se leen de IndexedDB cifrado, así que la app abre y muestra tus grupos aunque no haya Internet. En Sincronización hay un interruptor «Simular sin conexión» para la demostración.
+- **Sin conexión**: el service worker precarga la app, cada pantalla (se descargan por partes) y las fuentes (también precargadas). Los datos de la cuenta se leen de IndexedDB cifrado, así que la app abre y muestra tus grupos aunque no haya Internet. En Sincronización hay un interruptor «Simular sin conexión» para la demostración.
 - **Conexión real**: además de `navigator.onLine`, la app consulta `/api/health` (cada 30 s con red y cada 5 s sin ella), porque en las escuelas es común tener Wi-Fi sin Internet.
 - **Actualizaciones**: con `registerType: 'prompt'`, cuando hay una versión nueva aparece la pantalla 14 y tú decides cuándo actualizar.
 - **Primer arranque**: la app instalada abre `/app`, que muestra la bienvenida (12) la primera vez.
+
+## Por qué una PWA (y no web tradicional, app nativa o multiplataforma)
+
+| | Web tradicional | App nativa (Android/iOS) | Multiplataforma (Flutter, React Native) | **Esta PWA** |
+| --- | --- | --- | --- | --- |
+| Código | Uno | Uno por sistema (Kotlin + Swift) | Uno, con puente nativo | **Uno (HTML/JS/React)** |
+| Instalación | No | Tienda (revisión, cuenta de desarrollador) | Tienda | **Desde el navegador, sin tienda** |
+| Sin conexión | No | Sí | Sí | **Sí** (service worker + IndexedDB cifrado) |
+| Notificaciones push | No | Sí | Sí | **Sí** (Push API + VAPID) |
+| Actualizaciones | Al recargar | El usuario descarga desde la tienda | Igual que nativa | **Automáticas**, con aviso de versión nueva |
+| Cámara y otros dispositivos | Limitado | Completo | Completo | **Suficiente** (cámara para leer el QR del grupo) |
+| Costo y tiempo | Bajo | Alto | Medio | **Bajo** |
+
+Decisión: Órbita Kids es un panel para docentes y direcciones que se usa en computadora y teléfono, en escuelas donde el Wi-Fi falla. Necesita abrir sin Internet, guardar cambios y enviarlos después, avisar y actualizarse sola; todo eso lo da una PWA sin pasar por una tienda y con un solo código. Una app nativa no aporta nada que esta necesite y multiplicaría el mantenimiento. Límite conocido: en iOS el push y Background Sync son más restringidos, por eso la app conserva el reintento mientras está abierta.
+
+## Estrategia de renderizado: CSR
+
+La app usa **renderizado en el cliente (CSR)** con React + Vite. Razones:
+
+- Casi toda la app es **privada y personalizada** (grupos, resultados, estudiantes): no hay contenido público que un buscador deba indexar, así que SSR/ISR no aportan SEO donde importa.
+- Debe **abrir sin conexión**: el App Shell (HTML + JS + CSS) se precarga en el service worker y se pinta desde caché; los datos salen de IndexedDB. Con SSR cada pantalla dependería del servidor.
+- El sitio público (portada, planes, contacto) es pequeño: va en el paquete principal para evitar descargas en cadena, y las demás pantallas se cargan por partes (`lazy`). Resultado medido: LCP de 0.8 s en móvil simulado.
+- Si en el futuro el sitio público necesitara posicionarse, se podría **prerenderizar solo esas rutas (SSG/ISR)** sin tocar el panel.
+
+## Background Sync (sincronización en segundo plano)
+
+1. Sin red, cada cambio entra a la cola cifrada (IndexedDB) y la app pide `registration.sync.register('orbita-sync')` (`src/state/backgroundSync.js`).
+2. Cuando vuelve la conexión, el navegador despierta el service worker (`public/sw-extras.js`) **aunque la app esté cerrada**.
+3. Si hay una ventana visible, el service worker le avisa y ella sincroniza. Si no, **el service worker mismo** comprueba la sesión (`/api/auth/me`), descifra la cola de esa cuenta con la llave guardada, la envía a `/api/sync`, guarda la respuesta y avisa con una notificación.
+4. Si falla la red, lanza un error y el navegador **reintenta solo**. Como cada cambio tiene un id único, nunca se aplica dos veces.
+5. Navegadores sin Background Sync (Safari, Firefox): la app sigue enviando la cola al reconectar mientras está abierta (eventos `online`, comprobación a `/api/health` cada 5 s sin red).
+
+Verificado en Chromium real (`tests/e2e/background-sync.py`): cambio hecho sin conexión → app cerrada → evento `sync` → el cambio llega al servidor.
+
+## Notificaciones push
+
+- **Suscripción:** en Perfil → «Notificaciones push» se pide permiso, se suscribe con la llave VAPID y se guarda en el servidor (`push_subscriptions`).
+- **Envío real:** cuando algo genera un aviso (por ejemplo, un docente solicita un grupo o pide acceso), el servidor envía un push a todos los dispositivos de la dirección (`server/push.js`) y el service worker lo muestra y abre la pantalla correcta al tocarlo. Se respeta la preferencia «notificaciones de escritorio».
+- **Seguridad:** solo se aceptan endpoints de Google, Mozilla y Apple; las suscripciones caducadas (404/410) se borran solas; las llaves VAPID salen de variables de entorno (`npm run vapid`) o, en demostración, se generan una vez y se guardan en la base.
+
+## Publicación en producción (HTTPS)
+
+Pasos completos en [`docs/DESPLIEGUE.md`](docs/DESPLIEGUE.md). Resumen: el repositorio incluye `Dockerfile`, `render.yaml` (Render) y `fly.toml` (Fly.io). Detrás del proxy HTTPS del hosting basta `TRUST_PROXY=1` para que la cookie de sesión sea `Secure` y se envíe `Strict-Transport-Security`.
+
+## Auditoría Lighthouse y pruebas
+
+- `npm run lighthouse -- https://TU-URL` genera los informes (JSON + HTML) en `docs/lighthouse/`. Medición local de esta versión: móvil **98 / 100 / 100 / 100** y escritorio **100 / 100 / 100 / 100** (Rendimiento / Accesibilidad / Buenas prácticas / SEO). Repite la auditoría sobre la URL pública y guarda ese informe.
+- `npm test`: 23 pruebas de la API (acceso, sincronización idempotente, CSRF, suscripciones push, envío de avisos, llaves VAPID). Detalle y resultados en [`docs/REPORTE-PRUEBAS.md`](docs/REPORTE-PRUEBAS.md).
+- Cumplimiento punto por punto de la rúbrica: [`docs/CUMPLIMIENTO-RUBRICA.md`](docs/CUMPLIMIENTO-RUBRICA.md).
 
 ## Estructura
 
@@ -97,7 +149,9 @@ server/            backend (Node + Express + SQLite)
   data.js          arma los datos que ve cada rol
   changes.js       tipos de cambio que acepta /api/sync y sus validaciones
   security.js      scrypt, tokens, cookies, límites de intentos
-  api.test.js      pruebas (npm test)
+  push.js          notificaciones push (VAPID, suscripciones, envío)
+  api.test.js      pruebas de la API (npm test)
+  push.test.js     pruebas de las notificaciones push
 src/               frontend (React)
   assets/icons/    141 íconos exportados de «Web · Biblioteca de íconos»
   components/      Icon, Dialog, AppSearch, Splash, LineChart, UpdatePrompt, …
@@ -105,7 +159,11 @@ src/               frontend (React)
   pages/           site, auth, install, teacher, institution, shared, account
   data/catalog.js  etiquetas de la interfaz y tabla de planes
   state/           AppState (sesión, datos, cola), api.js, vault.js (IndexedDB cifrado),
-                   optimistic.js (cambios al instante), preferences.js, format.js
+                   optimistic.js (cambios al instante), backgroundSync.js, push.js, preferences.js, format.js
+public/sw-extras.js  código del service worker: push + Background Sync
+scripts/           lighthouse.mjs · vapid.mjs
+docs/              despliegue, cumplimiento de la rúbrica, reporte de pruebas, informes Lighthouse
+tests/e2e/         prueba en Chromium real de Background Sync
 ```
 
 Los datos son de demostración. La base de datos se crea sola en `server/data/orbita.sqlite` la primera vez que arranca el servidor.

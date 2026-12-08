@@ -6,9 +6,9 @@ import { useApp } from '../state/AppState'
 import './centered-panel.css'
 
 const NEWS = [
-  'Exportar resultados del grupo en PDF.',
-  'Filtro «Sin actividad reciente» en la tabla de estudiantes.',
-  'Mejoras de lectura con texto grande.',
+  'Tus cambios sin conexión se envían solos al volver Internet, aunque cierres la app.',
+  'Avisos push en tus dispositivos cuando llega un aviso nuevo.',
+  'La app abre más rápido: carga inicial más ligera y comprimida.',
 ]
 
 function hasDraft() {

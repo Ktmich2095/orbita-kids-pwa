@@ -1,0 +1,30 @@
+# Alternativa: Fly.io (https://fly.io) con disco persistente para la base SQLite.
+#   fly launch --no-deploy --copy-config && fly volumes create orbita_data --size 1 && fly deploy
+app = "orbita-kids"
+primary_region = "qro"
+
+[build]
+
+[env]
+  PORT = "4173"
+  DEMO_MODE = "1"
+  TRUST_PROXY = "1"
+  DB_PATH = "/data/orbita.sqlite"
+
+[mounts]
+  source = "orbita_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 4173
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "10s"
+    method = "GET"
+    path = "/api/health"

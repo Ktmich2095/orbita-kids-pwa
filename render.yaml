@@ -1,0 +1,22 @@
+# Blueprint de Render (https://render.com): «New → Blueprint» y elige este repositorio.
+# Render da una URL pública con HTTPS (https://orbita-kids.onrender.com) y renueva el certificado solo.
+services:
+  - type: web
+    name: orbita-kids
+    runtime: docker
+    plan: free                    # gratis; con un plan de pago agrega un disco y apunta DB_PATH a él
+    healthCheckPath: /api/health
+    autoDeploy: true              # cada push a main publica una versión nueva
+    envVars:
+      - key: DEMO_MODE
+        value: "1"                # cuentas y atajos de demostración (datos ficticios)
+      - key: TRUST_PROXY
+        value: "1"                # confía en el proxy HTTPS de Render (cookie «Secure», IP real)
+      - key: DB_PATH
+        value: /tmp/orbita.sqlite # sin disco la base es temporal: se vuelve a crear con los datos de demostración
+      - key: VAPID_SUBJECT
+        value: mailto:tu-correo@ejemplo.com
+      - key: VAPID_PUBLIC_KEY     # npm run vapid → pega aquí la pública
+        sync: false
+      - key: VAPID_PRIVATE_KEY    # npm run vapid → pega aquí la privada
+        sync: false
